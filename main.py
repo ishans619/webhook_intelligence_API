@@ -1,7 +1,8 @@
-from fastapi import FastAPI, HTTPException, Depends
+from fastapi import FastAPI, HTTPException, Depends, Header
 from pydantic import BaseModel, Field
 from typing import Optional, Literal
 import asyncio
+from secrets import compare_digest
 
 app = FastAPI(
     title = "Webhook Intelligence API",
@@ -35,7 +36,20 @@ class EventAnalysisResponse(BaseModel):
     analysis_status: str
     summary: str  
 
+API_key = "my_secret_key"
+
 events = {}
+
+def verify_api_key(x_api_key: str = Header(...)):
+
+    if not compare_digest(x_api_key, API_key):
+        raise HTTPException(
+            status_code = 401,
+            detail = "Invalid API key"
+        )
+
+    return x_api_key
+
 
 def get_event_or_404(event_id: str) -> WebhookEvent:
 
@@ -56,7 +70,7 @@ def home():
 
 
 @app.post("/events", response_model= EventCreatedResponse, status_code= 201)
-def receive_event(event : WebhookEvent):
+def receive_event(event : WebhookEvent, api_key: str = Depends(verify_api_key)):
 
     if event.event_id in events:
         raise HTTPException(
@@ -74,7 +88,7 @@ def receive_event(event : WebhookEvent):
 
 
 @app.get("/events/{event_id}", response_model= WebhookEvent)
-def get_event(event: WebhookEvent = Depends(get_event_or_404)):
+def get_event(event: WebhookEvent = Depends(get_event_or_404), api_key: str = Depends(verify_api_key)):
     return event
 
 
@@ -104,7 +118,8 @@ def get_events(
 
 
 @app.get("/events/{event_id}/analyze", response_model = EventAnalysisResponse)
-async def analyze_event(event: WebhookEvent = Depends(get_event_or_404)):
+async def analyze_event(event: WebhookEvent = Depends(get_event_or_404),
+                        api_key: str = Depends(verify_api_key)):
 
 
     print(f"Starting analysis for {event.event_id}")
