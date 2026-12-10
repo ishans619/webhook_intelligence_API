@@ -1,20 +1,7 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Depends
 from pydantic import BaseModel, Field
-from typing import Optional
-
-class Customer(BaseModel):
-    id: str
-    email : str
-
-class WebhookEvent(BaseModel):
-    event_id : str
-    event_type : str
-    source : str
-    amount : float = Field(gt = 0)
-    currency : str
-    customer : Customer
-
-events = {}
+from typing import Optional, Literal
+import asyncio
 
 app = FastAPI(
     title = "Webhook Intelligence API",
@@ -22,32 +9,35 @@ app = FastAPI(
     version = "1.0.0"
 )
 
-@app.get("/")
-def home():
-    return{
-        "message" : "Welcome to webhook intelligence API",
-        "status" : "running"
-    }
+class Customer(BaseModel):
+    id: str
+    email : str
 
+class WebhookEvent(BaseModel):
+    event_id : str = Field(min_length = 3)
+    event_type : Literal["PAYMENT.SUCCESS", "PAYMENT.FAILED", "REFUND.INITIATED"]
+    source : str = Field(min_length = 2)
+    amount : float = Field(gt = 0)
+    currency : str = Field(min_length = 3, max_length = 3, pattern = "^[A-Z]{3}$")
+    customer : Customer
 
-@app.post("/events")
-def receive_event(event : WebhookEvent):
+class EventCreatedResponse(BaseModel):
+    message: str
+    event_id : str
+    status : str
 
-    events[event.event_id] = event
+class EventListResponse(BaseModel):
+    total_events: int
+    events: list[WebhookEvent]
 
-    return {
-        "message" : "Webhook received successfully",
-        "event_id" : event.event_id,
-        "event_type" : event.event_type,
-        "source" : event.source,
-        "amount" : event.amount,
-        "currency" : event.currency,
-        "customer" : event.customer
-    }
+class EventAnalysisResponse(BaseModel):
+    event_id: str
+    analysis_status: str
+    summary: str  
 
+events = {}
 
-@app.get("/events/{event_id}")
-def get_event(event_id: str):
+def get_event_or_404(event_id: str) -> WebhookEvent:
 
     if event_id not in events:
         raise HTTPException(
@@ -57,8 +47,38 @@ def get_event(event_id: str):
 
     return events[event_id]
 
+@app.get("/")
+def home():
+    return{
+        "message" : "Welcome to webhook intelligence API",
+        "status" : "running"
+    }
 
-@app.get("/events")
+
+@app.post("/events", response_model= EventCreatedResponse, status_code= 201)
+def receive_event(event : WebhookEvent):
+
+    if event.event_id in events:
+        raise HTTPException(
+            status_code = 409,
+            detail = "Event already exists"
+        )
+
+    events[event.event_id] = event
+
+    return {
+        "message" : "Webhhook recieved successfully",
+        "event_id" : event.event_id,
+        "status" : "accepted"
+    }
+
+
+@app.get("/events/{event_id}", response_model= WebhookEvent)
+def get_event(event: WebhookEvent = Depends(get_event_or_404)):
+    return event
+
+
+@app.get("/events", response_model = EventListResponse)
 def get_events(
     event_type: Optional[str] = None,
     source: Optional[str] = None
@@ -74,10 +94,29 @@ def get_events(
     if source:
         filtered_events = [
             event for event in filtered_events
-            if event.source == source
+            if event.source.lower() == source.lower()
         ]
 
     return {
-        "total events" : len(filtered_events),
+        "total_events" : len(filtered_events),
         "events" : filtered_events
     }
+
+
+@app.get("/events/{event_id}/analyze", response_model = EventAnalysisResponse)
+async def analyze_event(event: WebhookEvent = Depends(get_event_or_404)):
+
+
+    print(f"Starting analysis for {event.event_id}")
+
+    await asyncio.sleep(2)
+
+    print(f"Analysis completed for {event.event_id}")
+
+    return{
+        "event_id" : event.event_id,
+        "analysis_status" : "completed",
+        "summary" : f"Received {event.event_type} event from {event.source}"
+    }
+
+
